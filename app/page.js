@@ -149,7 +149,9 @@ const PARTS = [
 function StepWelcome({ project, update, goTo }) {
   const [name, setName] = useState(project.name || "");
   const [type, setType] = useState(project.type || "carseat");
-  const done = () => { if (name) { update({ name, type, step0: true }); goTo(1); } };
+  const [showSettings, setShowSettings] = useState(false);
+  const [apiKey, setApiKey] = useState(project.apiKey || "");
+  const done = () => { if (name) { update({ name, type, apiKey, step0: true }); goTo(1); } };
   return (
     <div className="sc">
       <div className="welcome-hero">
@@ -168,6 +170,16 @@ function StepWelcome({ project, update, goTo }) {
       </div>
       <div className="sl" style={{marginTop:14}}>Tên sản phẩm / biến thể</div>
       <input className="inp" placeholder="VD: X100 Midnight Gold" value={name} onChange={e => setName(e.target.value)} />
+      <div className="settings-toggle" onClick={() => setShowSettings(!showSettings)}>
+        <span>⚙️ Cài đặt API</span><span>{showSettings ? '▼' : '▶'}</span>
+      </div>
+      {showSettings && (
+        <div className="box" style={{marginTop:6}}>
+          <div className="sl">OpenAI API Key</div>
+          <input className="inp" type="password" placeholder="sk-..." value={apiKey} onChange={e => setApiKey(e.target.value)} />
+          <div style={{fontSize:9,color:'#666',marginTop:2}}>Cần cho AI phân tích vùng sản phẩm. Key chỉ lưu trong phiên, không gửi đi đâu.</div>
+        </div>
+      )}
       <button className="pb" disabled={!name} onClick={done}>🚀 Bắt đầu dự án</button>
     </div>
   );
@@ -213,6 +225,34 @@ function StepBase({ project, update, goTo }) {
         {newName && imgs.length>0 && <button className="ab" onClick={addModel} style={{marginTop:8}}>✅ Lưu model &quot;{newName}&quot;</button>}
       </div>
       <button className="pb" disabled={!selId} onClick={done}>📦 Chọn base → Moodboard</button>
+      {selId && project.apiKey && (
+        <div className="box" style={{marginTop:10}}>
+          <div className="sl">🤖 AI phân tích vùng</div>
+          <div style={{fontSize:10,color:'#888',marginBottom:6}}>AI sẽ tự nhận diện các bộ phận (đệm, tựa lưng, tựa đầu...) trên ảnh.</div>
+          <button className="ab" onClick={async()=>{
+            const model = models.find(m=>m.id===selId);
+            if(!model?.images?.[0]) return;
+            try{
+              const resp = await fetch('https://api.openai.com/v1/chat/completions',{
+                method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+project.apiKey},
+                body:JSON.stringify({model:'gpt-4o',messages:[{role:'user',content:[
+                  {type:'image_url',image_url:{url:model.images[0].data}},
+                  {type:'text',text:'Analyze this baby car seat image. Identify the main visual regions/parts that can be customized (seat cushion, backrest, headrest, harness pads, side wings, trim/accent). For each region, estimate its approximate position as percentage from top-left (x%, y%, width%, height%). Return JSON array: [{id, name_en, name_vn, x, y, w, h}]. Only return the JSON, no other text.'}
+                ]}],max_tokens:800})
+              });
+              const data = await resp.json();
+              const text = data.choices?.[0]?.message?.content||'';
+              const jsonMatch = text.match(/\[[\s\S]*\]/);
+              if(jsonMatch){
+                const zones = JSON.parse(jsonMatch[0]);
+                update({aiZones:zones});
+                alert('✅ AI đã nhận diện '+zones.length+' vùng! Dữ liệu sẽ dùng trong Configurator.');
+              } else { alert('AI trả về dữ liệu không hợp lệ. Thử lại.'); }
+            }catch(e){ alert('Lỗi: '+e.message); }
+          }}>🔍 Phân tích ảnh bằng AI</button>
+          {project.aiZones && <div style={{marginTop:6,fontSize:10,color:'#00B894'}}>✅ Đã nhận diện {project.aiZones.length} vùng: {project.aiZones.map(z=>z.name_vn||z.name_en).join(', ')}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -452,16 +492,31 @@ function StepConfig({ project, update, goTo }) {
         {baseImg ? (
           <div className="config-img-wrap">
             <img src={baseImg} className="config-img" alt="Base" />
-            <div className="config-overlay">
-              {PARTS.map(p => {
-                const m = currentMat[p.id] || {};
-                return m.color ? (
-                  <div key={p.id} className="config-zone" style={{ background: m.color + '80' }} onClick={() => setActivePart(activePart === p.id ? null : p.id)}>
-                    <span className="config-label">{p.name}</span>
-                  </div>
-                ) : null;
-              })}
-            </div>
+            {/* AI Zone labels */}
+            {project.aiZones && project.aiZones.map((z,i) => {
+              const m = currentMat[z.id] || currentMat[PARTS[i]?.id] || {};
+              return (
+                <div key={i} className="config-zone-label" style={{
+                  left: z.x+'%', top: z.y+'%', width: z.w+'%', height: z.h+'%',
+                  background: m.color ? m.color+'60' : 'rgba(0,0,0,0.3)',
+                }} onClick={() => setActivePart(PARTS[i]?.id || z.id)}>
+                  {z.name_vn || z.name_en}
+                </div>
+              );
+            })}
+            {/* Fallback: show color zones if no AI zones */}
+            {!project.aiZones && (
+              <div className="config-overlay">
+                {PARTS.map(p => {
+                  const m = currentMat[p.id] || {};
+                  return m.color ? (
+                    <div key={p.id} className="config-zone" style={{ background: m.color + '80' }} onClick={() => setActivePart(activePart === p.id ? null : p.id)}>
+                      <span className="config-label">{p.name}</span>
+                    </div>
+                  ) : null;
+                })}
+              </div>
+            )}
           </div>
         ) : (
           <div className="config-placeholder">
@@ -479,7 +534,7 @@ function StepConfig({ project, update, goTo }) {
               <div key={p.id} className="config-part-wrap">
                 <div className={`config-part-head ${isOpen ? 'cph-on' : ''}`} onClick={() => setActivePart(isOpen ? null : p.id)}>
                   <div className="cph-left">{m.color && <div className="mini-swatch" style={{ background: m.color }} />}<span>{p.name}</span></div>
-                  <div className="cph-right">{matObj ? <span className="cph-mat">{matObj.name}</span> : <span className="cph-empty">Chưa chọn</span>}{isOpen ? '▼' : '▶'}</div>
+                  <div className="cph-right">{matObj ? <span className="cph-mat">{matObj.name} <span style={{fontSize:8,color:'#C0A062'}}>{matObj.texture}</span></span> : <span className="cph-empty">Chưa chọn</span>}{isOpen ? '▼' : '▶'}</div>
                 </div>
                 {isOpen && (
                   <div className="config-part-body">
@@ -808,6 +863,11 @@ export default function VoldenHub() {
         .export-text { font-size:10px; color:#bbb; line-height:1.6; white-space:pre-wrap; word-break:break-word; font-family:'DM Sans',sans-serif; margin:0; }
 
         @media(max-width:400px) { .hero-title{font-size:30px;} .type-grid{gap:4px;} .mat-grid{grid-template-columns:1fr;} }
+        .settings-toggle{display:flex;justify-content:space-between;padding:8px 12px;border-radius:6px;border:1px solid rgba(255,255,255,.06);cursor:pointer;font-size:11px;color:#888;margin-top:10px}
+        .settings-toggle:hover{background:rgba(255,255,255,.02)}
+        .config-zone-label{position:absolute;padding:4px 8px;border-radius:4px;font-size:8px;font-weight:600;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6);cursor:pointer;border:1.5px solid rgba(255,255,255,.3);transition:all .15s}
+        .config-zone-label:hover{border-color:#C0A062;transform:scale(1.05)}
+        .texture-overlay{position:absolute;border-radius:4px;pointer-events:none;mix-blend-mode:multiply;opacity:.6}
       `}</style>
       <div className="app">
         {step > 0 && (
